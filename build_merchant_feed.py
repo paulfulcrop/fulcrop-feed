@@ -9,7 +9,7 @@ Usage (on your Mac, from ~/seo-bot):
 Output: merchant_feed.tsv (upload in Merchant Center > Products > Add products > Add from file)
 No extra packages needed (standard library only).
 """
-import argparse, csv, html, http.client, json, re, sys, time, urllib.error, urllib.request
+import argparse, csv, html, http.client, json, os, re, sys, time, urllib.error, urllib.request
 from urllib.parse import quote
 
 SITE = "https://fulcropsciences.com"
@@ -50,6 +50,11 @@ SKIP_IMAGE_WORDS = ["logo"]
 RETRY_WAITS = [10, 30, 60]
 # Error codes that can clear up by themselves. Others (like 404) fail right away.
 RETRY_CODES = {403, 408, 425, 429, 500, 502, 503, 504, 520, 521, 522, 523, 524}
+# Safety check: stop, and keep the last good feed, if more than this share of products vanishes.
+MAX_DROP = 0.15
+# Removing a lot of products on purpose? Put the new product count here, run the build once,
+# then set it back to 0. An empty feed is always blocked.
+ALLOW_DROP_TO = 0
 # Phrases removed from descriptions (they don't make sense outside the product page).
 REMOVE_PHRASES = ["Check out the Product Sheets HERE."]
 
@@ -245,6 +250,26 @@ def build_rows(products):
     return rows, skipped
 
 
+def check_drop(rows, path):
+    """Stop the build before anything is written if too many products disappeared."""
+    old = {}
+    if os.path.exists(path):
+        with open(path, newline="", encoding="utf-8") as f:
+            old = {r["id"]: r["title"] for r in csv.DictReader(f, delimiter="\t")}
+    before, now = len(old), len(rows)
+    if now and (now >= before * (1 - MAX_DROP) or (ALLOW_DROP_TO and now >= ALLOW_DROP_TO)):
+        return
+    print(f"STOPPED: the store returned {now} feed products, but the last feed had {before}.")
+    new_ids = {r["id"] for r in rows}
+    for pid, title in old.items():
+        if pid not in new_ids:
+            print(f"  missing: {pid} {title}")
+    print("The last good feed was kept. If you removed these on purpose, set ALLOW_DROP_TO "
+          f"to {now} near the top of this script and run it again." if now else
+          "The last good feed was kept.")
+    sys.exit(1)
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--from-json", help="use a saved product snapshot instead of fetching live")
@@ -256,6 +281,7 @@ def main():
     if a.save_json:
         json.dump(products, open(a.save_json, "w"), indent=1)
     rows, skipped = build_rows(products)
+    check_drop(rows, a.output)
     with open(a.output, "w", newline="", encoding="utf-8") as f:
         w = csv.DictWriter(f, fieldnames=HEADERS, delimiter="\t", lineterminator="\n",
                            quoting=csv.QUOTE_MINIMAL)
