@@ -9,7 +9,7 @@ Usage (on your Mac, from ~/seo-bot):
 Output: merchant_feed.tsv (upload in Merchant Center > Products > Add products > Add from file)
 No extra packages needed (standard library only).
 """
-import argparse, csv, html, json, re, sys, urllib.request
+import argparse, csv, html, http.client, json, re, sys, time, urllib.error, urllib.request
 from urllib.parse import quote
 
 SITE = "https://fulcropsciences.com"
@@ -46,6 +46,10 @@ VARIANT_TITLES = {
 INCLUDE_CATEGORIES = {"Humate Fertilizer", "Microbes", "Spores", "Amendments", "IQ", "Bundles"}
 # Images whose file name contains any of these are skipped (logos aren't product photos).
 SKIP_IMAGE_WORDS = ["logo"]
+# Seconds to wait before each retry when the store doesn't answer properly.
+RETRY_WAITS = [10, 30, 60]
+# Error codes that can clear up by themselves. Others (like 404) fail right away.
+RETRY_CODES = {403, 408, 425, 429, 500, 502, 503, 504, 520, 521, 522, 523, 524}
 # Phrases removed from descriptions (they don't make sense outside the product page).
 REMOVE_PHRASES = ["Check out the Product Sheets HERE."]
 
@@ -96,17 +100,30 @@ def good_images(urls):
 
 
 # ---- Data loading -----------------------------------------------------------
+def fetch(url, parse):
+    """Download url and return parse(body), retrying if the store has a brief hiccup."""
+    for attempt in range(len(RETRY_WAITS) + 1):
+        try:
+            req = urllib.request.Request(url, headers={"User-Agent": "FulCrop-feed-builder/1.0"})
+            with urllib.request.urlopen(req, timeout=30) as r:
+                return parse(r.read())
+        # OSError covers HTTP errors, timeouts and dropped connections; ValueError covers bad JSON.
+        except (OSError, http.client.HTTPException, ValueError) as e:
+            permanent = isinstance(e, urllib.error.HTTPError) and e.code not in RETRY_CODES
+            if permanent or attempt == len(RETRY_WAITS):
+                print(f"  giving up on {url} after {attempt + 1} tries: {e!r}", flush=True)
+                raise
+            wait = RETRY_WAITS[attempt]
+            print(f"  try {attempt + 1} failed for {url}: {e!r}; retrying in {wait}s", flush=True)
+            time.sleep(wait)
+
 def fetch_json(url):
-    req = urllib.request.Request(url, headers={"User-Agent": "FulCrop-feed-builder/1.0"})
-    with urllib.request.urlopen(req, timeout=30) as r:
-        return json.load(r)
+    return fetch(url, json.loads)
 
 def fetch_weights(url):
     """Weights (lb) from the product page: per variation, plus the product's own weight."""
     try:
-        req = urllib.request.Request(url, headers={"User-Agent": "FulCrop-feed-builder/1.0"})
-        with urllib.request.urlopen(req, timeout=30) as r:
-            page = r.read().decode("utf-8", "replace")
+        page = fetch(url, lambda body: body.decode("utf-8", "replace"))
     except Exception as e:
         print(f"  warning: couldn't read weights from {url}: {e}")
         return {}
