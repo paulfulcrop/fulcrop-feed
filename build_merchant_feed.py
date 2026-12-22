@@ -49,7 +49,7 @@ SKIP_IMAGE_WORDS = ["logo"]
 # Seconds to wait before each retry when the store doesn't answer properly.
 RETRY_WAITS = [10, 30, 60]
 # Error codes that can clear up by themselves. Others (like 404) fail right away.
-RETRY_CODES = {403, 408, 425, 429, 500, 502, 503, 504, 520, 521, 522, 523, 524}
+RETRY_CODES = {403, 408, 425, 429, 500, 502, 503, 504, 520, 521, 522, 523, 524, 525, 526, 530}
 # Safety check: stop, and keep the last good feed, if more than this share of products vanishes.
 MAX_DROP = 0.15
 # Removing a lot of products on purpose? Put the new product count here, run the build once,
